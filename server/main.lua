@@ -51,7 +51,7 @@ lib.callback.register('skeezle_harness:server:getHarnessState', function(_, plat
     }
 end)
 
-lib.callback.register('skeezle_harness:server:useHarnessItem', function(source, plate, slot)
+lib.callback.register('skeezle_harness:server:useHarnessItem', function(source, slot)
     slot = tonumber(slot)
 
     -- print(('HARNESS SERVER DEBUG source=%s plate=%s slot=%s expectedItem=%s'):format(
@@ -65,8 +65,19 @@ lib.callback.register('skeezle_harness:server:useHarnessItem', function(source, 
         return { ok = false, message = Locales.item_missing }
     end
 
-    plate = normalizePlate(plate)
+    -- Read the vehicle here so a client cannot pick someone else's plate
+    local ped = GetPlayerPed(source)
+    local vehicle = GetVehiclePedIsIn(ped, false)
+    if vehicle == 0 then
+        return { ok = false, message = Locales.not_in_vehicle }
+    end
+
+    local plate = normalizePlate(GetVehicleNumberPlateText(vehicle))
     local owned, installed = fetchHarnessState(plate)
+
+    if owned and Config.RequireDriverForInstall and GetPedInVehicleSeat(vehicle, -1) ~= ped then
+        return { ok = false, message = Locales.must_be_driver }
+    end
 
     if owned then
         if not Config.AllowPermanentHarness then

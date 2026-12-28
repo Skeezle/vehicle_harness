@@ -3,9 +3,11 @@ local state = {
     harnessOn = false,
     harnessMode = nil,
     currentPlate = nil,
-    installedHarness = false,
     speedBuffer = { 0.0, 0.0 },
     bodyBuffer = { 1000.0, 1000.0 },
+    lastVelocity = vector3(0.0, 0.0, 0.0),
+    wasForward = false,
+    sampledVehicle = 0,
     lastEject = 0,
 }
 
@@ -32,11 +34,12 @@ local function getVehiclePlate(vehicle)
 end
 
 local function resetSafetyState()
+    -- Runs on a loop while on foot, so only replicate when something changes
+    if not state.seatbeltOn and not state.harnessOn and not state.currentPlate then return end
     state.seatbeltOn = false
     state.harnessOn = false
     state.harnessMode = nil
     state.currentPlate = nil
-    state.installedHarness = false
     LocalPlayer.state:set('seatbelt', false, true)
     LocalPlayer.state:set('harness', false, true)
 end
@@ -75,21 +78,22 @@ local function toggleSeatbeltOrHarness()
         return notify(Locales.invalid_vehicle, 'error')
     end
 
-    local plate = getVehiclePlate(vehicle)
-    if plate ~= state.currentPlate then
-        state.currentPlate = plate
-        local info = lib.callback.await('skeezle_harness:server:getHarnessState', false, plate)
-        state.installedHarness = info and info.installed or false
-    end
-
     if state.harnessOn then
         detachHarness()
         return
     end
 
-    if state.installedHarness then
-        attachHarness('installed')
-        return
+    -- Checked every time: someone else may have installed one since you got in
+    if not state.seatbeltOn then
+        local plate = getVehiclePlate(vehicle)
+        local info = lib.callback.await('skeezle_harness:server:getHarnessState', false, plate)
+        if GetVehiclePedIsIn(PlayerPedId(), false) ~= vehicle then return end
+
+        if info and info.installed then
+            state.currentPlate = plate
+            attachHarness('installed')
+            return
+        end
     end
 
     state.seatbeltOn = not state.seatbeltOn
@@ -101,10 +105,8 @@ RegisterCommand(Config.ToggleCommand, toggleSeatbeltOrHarness, false)
 RegisterKeyMapping(Config.ToggleCommand, 'Toggle seatbelt / harness', 'keyboard', Config.ToggleKey)
 
 
-    exports('harness', function(data, slot)
-        -- print('HARNESS EXPORT FIRED')
-        local ped = PlayerPedId()
-        local itemSlot = slot or (data and data.slot)
+exports('harness', function(data)
+    local ped = PlayerPedId()
 
     if not IsPedInAnyVehicle(ped, false) then
         return notify(Locales.not_in_vehicle, 'error')
@@ -125,11 +127,9 @@ RegisterKeyMapping(Config.ToggleCommand, 'Toggle seatbelt / harness', 'keyboard'
     end
 
     exports.ox_inventory:useItem(data, function(usedData)
-        -- print('HARNESS useItem CALLBACK FIRED')
         if not usedData then return end
 
-        local finalSlot = (usedData and usedData.slot) or itemSlot
-        -- print('HARNESS CLIENT DEBUG slot=', finalSlot, 'data=', json.encode(data), 'usedData=', json.encode(usedData))
+        local finalSlot = usedData.slot
 
         if not finalSlot then
             return notify('Harness slot could not be detected.', 'error')
@@ -156,14 +156,12 @@ RegisterKeyMapping(Config.ToggleCommand, 'Toggle seatbelt / harness', 'keyboard'
             return notify(Locales.install_cancelled, 'error')
         end
 
-        local result = lib.callback.await('skeezle_harness:server:useHarnessItem', false, plate, finalSlot)
+        local result = lib.callback.await('skeezle_harness:server:useHarnessItem', false, finalSlot)
         if not result or not result.ok then
             return notify(result and result.message or Locales.action_failed, 'error')
         end
 
         state.currentPlate = plate
-        local refreshed = lib.callback.await('skeezle_harness:server:getHarnessState', false, plate)
-        state.installedHarness = refreshed and refreshed.installed or false
 
         if result.action == 'temporary' then
             attachHarness('temporary', true)
@@ -193,33 +191,39 @@ CreateThread(function()
                     resetSafetyState()
                 end
                 state.currentPlate = newPlate
+
+                -- Never compare against readings from the previous vehicle
+                if state.sampledVehicle ~= vehicle then
+                    state.sampledVehicle = vehicle
+                    state.speedBuffer[1] = 0.0
+                    state.bodyBuffer[1] = GetVehicleBodyHealth(vehicle)
+                end
+
                 state.speedBuffer[2] = state.speedBuffer[1]
                 state.speedBuffer[1] = GetEntitySpeed(vehicle) * 2.236936
                 state.bodyBuffer[2] = state.bodyBuffer[1]
                 state.bodyBuffer[1] = GetVehicleBodyHealth(vehicle)
-
-                if Config.DisableExitWhenBuckled and (state.seatbeltOn or state.harnessOn) then
-                    DisableControlAction(0, 75, true)
-                end
 
                 if Config.Eject.enabled and not state.seatbeltOn and not state.harnessOn then
                     local speedNow = state.speedBuffer[1]
                     local speedPrev = state.speedBuffer[2]
                     local bodyDelta = state.bodyBuffer[2] - state.bodyBuffer[1]
                     local timeNow = GetGameTimer()
-                    local forward = GetEntitySpeedVector(vehicle, true).y > 1.0
                     local speedDroppedEnough = speedPrev > 0 and ((speedPrev - speedNow) / speedPrev) >= Config.Eject.speedDropThreshold
 
-                    if speedNow >= Config.Eject.minimumSpeed and speedDroppedEnough and bodyDelta >= Config.Eject.bodyHealthDelta and (not Config.Eject.requireForwardMotion or forward) and (timeNow - state.lastEject) > Config.Eject.cooldownMs then
+                    if speedPrev >= Config.Eject.minimumSpeed and speedDroppedEnough and bodyDelta >= Config.Eject.bodyHealthDelta and (not Config.Eject.requireForwardMotion or state.wasForward) and (timeNow - state.lastEject) > Config.Eject.cooldownMs then
                         state.lastEject = timeNow
+                        local velocity = state.lastVelocity -- the car has already stopped by now
                         local coords = GetOffsetFromEntityInWorldCoords(vehicle, 1.0, 0.0, 1.0)
                         SetEntityCoords(ped, coords.x, coords.y, coords.z)
                         Wait(0)
                         SetPedToRagdoll(ped, Config.Eject.ragdollTime, Config.Eject.ragdollTime, 0, false, false, false)
-                        SetEntityVelocity(ped, GetEntityVelocity(vehicle))
+                        SetEntityVelocity(ped, velocity.x, velocity.y, velocity.z)
                     end
                 end
 
+                state.wasForward = GetEntitySpeedVector(vehicle, true).y > 1.0
+                state.lastVelocity = GetEntityVelocity(vehicle)
                 Wait(Config.Eject.checkInterval)
             else
                 if Config.AutoDetachOnExit then
@@ -228,10 +232,23 @@ CreateThread(function()
                 Wait(300)
             end
         else
+            state.sampledVehicle = 0
             if Config.AutoDetachOnExit then
                 resetSafetyState()
             end
             Wait(300)
+        end
+    end
+end)
+
+-- Blocking a control only lasts one frame
+CreateThread(function()
+    while true do
+        if Config.DisableExitWhenBuckled and (state.seatbeltOn or state.harnessOn) then
+            DisableControlAction(0, 75, true)
+            Wait(0)
+        else
+            Wait(200)
         end
     end
 end)

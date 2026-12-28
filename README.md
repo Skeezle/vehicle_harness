@@ -1,4 +1,4 @@
-#skeezle_harness (standalone configurable)
+# skeezle_harness (standalone configurable)
 
 A fully standalone harness + seatbelt resource for Qbox servers using `ox_inventory`, `ox_lib`, and `oxmysql`.
 
@@ -16,10 +16,10 @@ A fully standalone harness + seatbelt resource for Qbox servers using `ox_invent
 
 ## Installation
 1. Put the resource in your resources folder.
-2. Ensure it after `ox_lib`, `ox_inventory`, and `oxmysql`.
+2. Name the folder `skeezle_harness` and ensure it after `ox_lib`, `ox_inventory`, and `oxmysql`.
 3. Run `db.sql`.
 4. Add the item below to `ox_inventory/data/items.lua`.
-5. Add harness.png to 'oc_inventory/web/images'
+5. Add harness.png to `ox_inventory/web/images`
 6. Disable any other seatbelt script to avoid conflicts.
 
 ## ox_inventory item

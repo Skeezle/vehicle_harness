@@ -5,7 +5,7 @@ lua54 'yes'
 name 'skeezle_harness'
 author 'Skeezle'
 description 'Standalone configurable harness + seatbelt system for Qbox/ox_inventory'
-version '2.0.0'
+version '2.0.1'
 
 shared_scripts {
     '@ox_lib/init.lua',
@@ -15,10 +15,6 @@ shared_scripts {
 
 client_scripts {
     'client/*.lua'
-}
-
-exports {
-    'harness'
 }
 
 server_scripts {
@@ -31,4 +27,3 @@ dependencies {
     'ox_inventory',
     'oxmysql'
 }
-
